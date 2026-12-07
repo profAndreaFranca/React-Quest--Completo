@@ -231,3 +231,35 @@
   border: 1px solid rgba(255, 255, 255, 0.15);
   border-radius: 10px;
 }
+
+.session-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  max-width: 1100px;
+  margin: 16px auto;
+}
+.session-bar span {
+  font-size: 0.9rem;
+  opacity: 0.85;
+}
+.session-bar button {
+  padding: 10px 16px;
+  border: 1px solid
+    rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+.session-bar button:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.session-bar span {
+  overflow-wrap: anywhere;
+}

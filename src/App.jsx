@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { supabase } from "./services/supabaseClient";
-import LabAccess from "./components/LabAccess";
+import AuthForm from "./components/AuthForm";
+import { logoutUser } from "./services/authService";
 import { createProject, saveProject, removeProject, fromProjectRow } from "./services/projectService";
 import { createMission, saveMission, removeMission, setMissionCompleted, fromMissionRow } from "./services/missionService";
 import { Routes, Route } from "react-router";
@@ -40,9 +41,13 @@ function App() {
   const [feedback, setFeedback] = useState("");
   const [session, setSession] = useState(null);
   const [checkingSession, setCheckingSession] = useState(true);
-  const [sessionError, setSessionError] = useState("");
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [loadedUserId, setLoadedUserId] = useState(null);
 
   const loadRequest = useRef(0);
+  const sessionUserId = useRef(null);
+  const sessionVersion = useRef(0);
+  const userId = session?.user?.id;
 
   const loadData = useCallback(() => {
     const requestId = ++loadRequest.current;
@@ -61,6 +66,7 @@ function App() {
       if (requestId !== loadRequest.current) return;
       setProjects(formattedProjects);
       setMissions(formattedMissions);
+      setLoadedUserId(userId);
     }).catch((error) => {
       if (requestId === loadRequest.current) {
         setLoadError(
@@ -70,43 +76,36 @@ function App() {
     }).finally(() => {
       if (requestId === loadRequest.current) setLoading(false);
     });
-  }, []);
+  }, [userId]);
 
   useEffect(() => {
-    let active = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (event, currentSession) => {
+        const nextUserId = currentSession?.user?.id ?? null;
 
-    async function checkSession() {
-      try {
-        const { data, error } =
-          await supabase.auth.getSession();
-
-        if (error) throw error;
-
-        if (active) {
-          setSession(data.session);
+        if (nextUserId !== sessionUserId.current) {
+          sessionUserId.current = nextUserId;
+          sessionVersion.current += 1;
+          loadRequest.current += 1;
+          setProjects([]);
+          setMissions([]);
+          setEditingProject(null);
+          setEditingMission(null);
+          setLoadedUserId(null);
+          setLoading(Boolean(nextUserId));
+          setLoadError("");
+          setFeedback("");
         }
-      } catch (err) {
-        if (active) {
-          setSessionError(
-            err?.message ||
-              "Erro ao verificar a sessão."
-          );
-        }
-      } finally {
-        if (active) {
+
+        setSession(currentSession);
+        if (["INITIAL_SESSION", "SIGNED_IN", "SIGNED_OUT"].includes(event)) {
           setCheckingSession(false);
         }
-      }
-    }
+      },
+    );
 
-    checkSession();
-
-    return () => {
-      active = false;
-    };
+    return () => subscription.unsubscribe();
   }, []);
-
-  const userId = session?.user?.id;
 
   useEffect(() => {
     if (!userId) return;
@@ -117,6 +116,18 @@ function App() {
       loadRequest.current += 1;
     };
   }, [loadData, userId]);
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      await logoutUser();
+    } catch (error) {
+      window.alert(error?.message || "Não foi possível sair da aplicação.");
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
   function refreshData() {
     setLoading(true);
@@ -132,12 +143,15 @@ function App() {
 
     if (!mission) return false;
 
+    const operationSession = sessionVersion.current;
     try {
       const savedMission =
         await setMissionCompleted(
           mission.id,
           !mission.completed
         );
+
+      if (operationSession !== sessionVersion.current) return false;
 
       setMissions((previousMissions) =>
         previousMissions.map((item) =>
@@ -149,6 +163,7 @@ function App() {
 
       return true;
     } catch (error) {
+      if (operationSession !== sessionVersion.current) return false;
       console.error(error);
 
       window.alert(
@@ -161,9 +176,12 @@ function App() {
   }
 
   async function addMission(newMission) {
+    const operationSession = sessionVersion.current;
     try {
       const savedMission =
         await createMission(newMission);
+
+      if (operationSession !== sessionVersion.current) return false;
 
       setMissions((previousMissions) => [
         ...previousMissions,
@@ -172,6 +190,7 @@ function App() {
 
       return true;
     } catch (error) {
+      if (operationSession !== sessionVersion.current) return false;
       console.error(error);
 
       window.alert(
@@ -184,9 +203,12 @@ function App() {
   }
 
   async function updateMission(updatedMission) {
+    const operationSession = sessionVersion.current;
     try {
       const savedMission =
         await saveMission(updatedMission);
+
+      if (operationSession !== sessionVersion.current) return false;
 
       setMissions((previousMissions) =>
         previousMissions.map((mission) =>
@@ -200,6 +222,7 @@ function App() {
 
       return true;
     } catch (error) {
+      if (operationSession !== sessionVersion.current) return false;
       console.error(error);
 
       window.alert(
@@ -218,9 +241,12 @@ function App() {
 
     if (!shouldDelete) return false;
 
+    const operationSession = sessionVersion.current;
     try {
       const deletedId =
         await removeMission(missionId);
+
+      if (operationSession !== sessionVersion.current) return false;
 
       setMissions((previousMissions) =>
         previousMissions.filter(
@@ -236,6 +262,7 @@ function App() {
 
       return true;
     } catch (error) {
+      if (operationSession !== sessionVersion.current) return false;
       console.error(error);
 
       window.alert(
@@ -248,9 +275,12 @@ function App() {
   }
   // Funções para manipular projetos
   async function addProject(newProject) {
+    const operationSession = sessionVersion.current;
     try {
       const savedProject =
         await createProject(newProject);
+
+      if (operationSession !== sessionVersion.current) return false;
 
       setProjects((previousProjects) => [
         ...previousProjects,
@@ -261,6 +291,7 @@ function App() {
 
       return true;
     } catch (error) {
+      if (operationSession !== sessionVersion.current) return false;
       console.error(
         "Erro ao cadastrar projeto:",
         error
@@ -312,9 +343,12 @@ function App() {
 
     if (!shouldDelete) return false;
 
+    const operationSession = sessionVersion.current;
     try {
       const deletedId =
         await removeProject(projectId);
+
+      if (operationSession !== sessionVersion.current) return false;
 
       setProjects((previousProjects) =>
         previousProjects.filter(
@@ -332,6 +366,7 @@ function App() {
 
       return true;
     } catch (error) {
+      if (operationSession !== sessionVersion.current) return false;
       console.error(error);
 
       window.alert(
@@ -344,9 +379,12 @@ function App() {
   }
 
   async function updateProject(updatedProject) {
+    const operationSession = sessionVersion.current;
     try {
       const savedProject =
         await saveProject(updatedProject);
+
+      if (operationSession !== sessionVersion.current) return false;
 
       setProjects((previousProjects) =>
         previousProjects.map((project) =>
@@ -362,6 +400,7 @@ function App() {
 
       return true;
     } catch (error) {
+      if (operationSession !== sessionVersion.current) return false;
       console.error(error);
 
       window.alert(
@@ -473,26 +512,8 @@ function App() {
       <main className="app">
         <Header />
         <p role="status">
-          Verificando acesso ao laboratório...
+          Verificando sua sessão...
         </p>
-        <Footer />
-      </main>
-    );
-  }
-
-  if (sessionError) {
-    return (
-      <main className="app">
-        <Header />
-        <p role="alert">{sessionError}</p>
-
-        <button
-          type="button"
-          onClick={() => window.location.reload()}
-        >
-          Tentar novamente
-        </button>
-
         <Footer />
       </main>
     );
@@ -503,9 +524,7 @@ function App() {
       <main className="app">
         <Header />
 
-        <LabAccess
-          onAuthenticated={setSession}
-        />
+        <AuthForm />
 
         <Footer />
       </main>
@@ -516,6 +535,12 @@ function App() {
     <main className="app">
       <Header />
       <Navigation />
+      <div className="session-bar">
+        <span>Conectado como: {session.user.email}</span>
+        <button type="button" onClick={handleLogout} disabled={loggingOut}>
+          {loggingOut ? "Saindo..." : "Sair"}
+        </button>
+      </div>
       <div className="dashboard">
         {feedback && (
           <div className="operation-feedback">
@@ -539,9 +564,11 @@ function App() {
           <p role="alert">
             Não foi possível carregar os dados.{` ${loadError}`}
           </p>
+        ) : loadedUserId !== userId ? (
+          <p role="status">Carregando sua jornada...</p>
         ) : (
           <Routes>
-            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/profile" element={<ProfilePage user={session.user} />} />
             <Route
               path="/"
               element={
